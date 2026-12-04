@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.spec
+*.bundle
+manifest.json
+manifest.tmp
+*.zip
+.env
