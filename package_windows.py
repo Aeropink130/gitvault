@@ -1,5 +1,6 @@
 """Package the tested Windows binary, documentation and runtime notices."""
 import hashlib
+import json
 import importlib.metadata as md
 from pathlib import Path
 import shutil
@@ -11,7 +12,14 @@ VERSION = '0.1.0-beta'
 base = Path('dist') / NAME
 if not (base / (NAME + '.exe')).is_file():
     raise SystemExit('Missing Windows executable')
-for filename in ['README.md', 'LICENSE', 'CHANGELOG.md', 'SECURITY.md']:
+# Fail closed if a future PyInstaller hook reintroduces OpenSSL.
+for item in base.rglob('*'):
+    name = item.name.lower()
+    if item.is_file() and (name.startswith(('libcrypto', 'libssl', '_ssl.', '_hashlib.', 'ssleay', 'libeay'))):
+        raise SystemExit(f'Unexpected OpenSSL dependency: {item}')
+if sys.version_info[:3] != (3, 14, 10):
+    raise SystemExit('Unexpected Python build runtime')
+for filename in ['README.md', 'LICENSE', 'CHANGELOG.md', 'SECURITY.md', 'BUILD.md']:
     shutil.copy2(filename, base / filename)
 notices = base / 'third-party-licenses'
 notices.mkdir(exist_ok=True)
@@ -31,6 +39,18 @@ for dist in md.distributions():
                 shutil.copy2(source, target)
 if NAME == 'disk-explorer':
     shutil.copy2('Start-Disk-Explorer.cmd', base / 'Start-Disk-Explorer.cmd')
+if not any(p.is_file() and 'license' in p.name.lower() and 'pyinstaller' in str(p.relative_to(notices)).lower() for p in notices.rglob('*')):
+    raise SystemExit('PyInstaller license missing; do not distribute')
+(base / 'BUILD-INFO.json').write_text(json.dumps({
+    'python': sys.version.split()[0],
+    'pyinstaller': md.version('pyinstaller'),
+    'platform': sys.platform,
+    'openssl_policy': 'Excluded: ssl, _ssl, _hashlib; package fails on OpenSSL DLLs',
+    'dependencies': sorted(
+        [{'name': dist.metadata['Name'], 'version': dist.version} for dist in md.distributions()],
+        key=lambda row: row['name'].lower()
+    ),
+}, indent=2) + '\n', encoding='utf-8')
 output = Path('release-assets')
 output.mkdir(exist_ok=True)
 archive = output / f'{NAME}-{VERSION}-windows-x64.zip'

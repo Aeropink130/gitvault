@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: '3.14.10'
       - run: python -m unittest discover -v
       - run: python gitvault.py --help
       - run: python gitvault.py --version
@@ -34,10 +34,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: '3.14.10'
           architecture: x64
       - run: python -m pip install pyinstaller==6.22.3
-      - run: python -m PyInstaller --noconfirm --clean --onedir --name gitvault gitvault.py
+      - run: python -m PyInstaller --noconfirm --clean --onedir --exclude-module ssl --exclude-module _ssl --exclude-module _hashlib --name gitvault gitvault.py
       - shell: pwsh
         run: |
           & ./dist/gitvault/gitvault.exe --help
@@ -46,6 +46,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Executable version failed' }
           & ./dist/gitvault/gitvault.exe backup --repo example/test --output smoke --dry-run
           if ($LASTEXITCODE -ne 0 -or (Test-Path smoke)) { throw "Dry run failed" }
+          # Test the frozen SHA-256 fallback and real restore with a local Git bundle.
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init -b main smoke-source
+          git -C smoke-source -c user.name=CI -c user.email=ci@example.invalid commit --allow-empty -m smoke
+          git -C smoke-source bundle create ../smoke.bundle --all
+          $expected = (Get-FileHash smoke.bundle -Algorithm SHA256).Hash.ToLowerInvariant()
+          $result = & ./dist/gitvault/gitvault.exe verify smoke.bundle --sha256 $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen bundle verification failed' }
+          $info = $result | ConvertFrom-Json
+          if ($info.sha256 -ne $expected -or $info.refs -lt 1) { throw 'Wrong checksum or refs' }
+          & ./dist/gitvault/gitvault.exe restore smoke.bundle smoke-restored.git
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen restore failed' }
+          git -C smoke-restored.git fsck --full
+          $actual = git -C smoke-restored.git rev-parse refs/heads/main
+          $original = git -C smoke-source rev-parse HEAD
+          if ($actual -ne $original) { throw 'Restored commit differs' }
       - run: python package_windows.py
       - uses: actions/upload-artifact@v4
         with:
